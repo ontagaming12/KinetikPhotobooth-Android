@@ -195,7 +195,7 @@ background:radial-gradient(ellipse at 50% 0%,rgba(255,207,74,.24),transparent 55
 <details class="sec" open><summary>2. Frame dan template</summary><div class="sb">
 <label>Tambah template frame (PNG 1200 x 1800, atau 600 x 1800 untuk strip tunggal; boleh banyak file)<input id="frame" type="file" accept="image/png" multiple></label>
 <label class="chk"><input id="twin" type="checkbox"> Template baru adalah strip kembar (lubang sejajar = foto sama)</label>
-<small id="fmsg" style="color:var(--mt)">Tips: warnai tiap lubang foto di Canva dengan hijau #00FF00, atau klik Tandai lubang. Template tersimpan, tidak perlu unggah ulang.</small>
+<small id="fmsg" style="color:var(--mt)">[Upload v2] Tips: warnai tiap lubang foto di Canva dengan hijau #00FF00, atau klik Tandai lubang. Template tersimpan, tidak perlu unggah ulang.</small>
 <div id="tlist"></div>
 <div><button id="tpl">Unduh template area foto (frame yang dicentang)</button></div>
 <label class="chk"><input id="pickf" type="checkbox" checked> Tamu memilih frame sebelum mulai foto</label>
@@ -386,7 +386,7 @@ function renderT(){$('tlist').innerHTML=TPL.map(r=>`<div class="tr"><label class
 $('tlist').onchange=e=>{const r=TPL.find(x=>x.id===e.target.dataset.on);if(!r)return;r.on=e.target.checked;
  r.blob?dbx('put',r):localStorage.setItem('pb_on_'+r.id,r.on?1:0);upTH()};
 $('tlist').onclick=e=>{const dl1=e.target.dataset.dl;if(dl1){const r=TPL.find(x=>x.id===dl1);if(r)dlTpl([r.layout]);return}const m=e.target.dataset.mk;if(m){mkOpen(TPL.find(x=>x.id===m));return}const id=e.target.dataset.del;if(!id)return;dbx('delete',id);TPL=TPL.filter(x=>x.id!==id);renderT()};
-$('frame').onchange=async e=>{const files=[...e.target.files],say=t=>{$('fmsg').textContent=t};
+async function addTpl(files){const say=t=>{$('fmsg').textContent=t};
  if(!files.length)return say('Tidak ada file yang diterima dari tablet.');
  let m='';
  for(const f of files){try{
@@ -398,7 +398,12 @@ $('frame').onchange=async e=>{const files=[...e.target.files],say=t=>{$('fmsg').
   m+=`${f.name}: ${t.holes?t.holes.length+' lubang hijau':'tidak ada lubang hijau, silakan Tandai lubang'}${saved?'':' (GAGAL disimpan permanen)'}. `;
   if(!t.holes&&files.length===1)setTimeout(()=>mkOpen(r),50)
  }catch(err){m+=`${f.name}: GAGAL, ${err&&err.message||err}. `}}
- e.target.value='';renderT();say(m);toast(m,!m.includes('GAGAL'))};
+ renderT();say(m);toast(m,!m.includes('GAGAL'))}
+$('frame').onchange=async e=>{await addTpl([...e.target.files]);e.target.value=''};
+if(window.AndroidCam&&AndroidCam.pickTpl){
+ $('frame').onclick=e=>{e.preventDefault();$('fmsg').textContent='Membuka pemilih file...';AndroidCam.pickTpl()};
+ window.__tpl=(n,b64)=>addTpl([new File([Uint8Array.from(atob(b64),c=>c.charCodeAt(0))],n,{type:'image/png'})]);
+ window.__tplErr=m=>{$('fmsg').textContent='Upload gagal: '+m;toast('Upload gagal: '+m,false)}}
 (async()=>{const sv=(await dbx('getAll'))||[];TPL=[...BI,...sv.filter(r=>r.id!=='dir'&&r.id!=='camdir')];renderT();
  const cd=sv.find(r=>r.id==='camdir');if(cd&&cd.h){camDir=cd.h;$('camname').textContent='Folder kamera: '+camDir.name}
  const d=sv.find(r=>r.id==='dir');if(d&&d.h){dir=d.h;$('dirname').textContent='Folder: '+dir.name+' (tersimpan, dipakai otomatis)';svst()}})();
