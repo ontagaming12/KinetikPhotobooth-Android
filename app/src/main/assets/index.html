@@ -394,7 +394,7 @@ function dl(b,n){if(window.AndroidCam){dlA(n,b);return}const a=document.createEl
 $('tpl').onclick=()=>{const l=L[$('layout').value],W=l.W||1200,c=document.createElement('canvas');c.width=W;c.height=1800;
  const x=c.getContext('2d');x.fillStyle='#d9d4c8';x.fillRect(0,0,W,1800);
  x.fillStyle='#00FF00';slotsOf(l).forEach(s=>x.fillRect(...s));
- c.toBlob(b=>dl(b,'template-'+$('layout').value+'.png'))};
+ c.toBlob(b=>{dl(b,'template-'+$('layout').value+'.png');if(window.AndroidCam)setTimeout(()=>{$('fmsg').textContent='Template tersimpan di '+(AndroidCam.folderName()||'Galeri (folder Pictures/Kinetik)')},700)})};
 // foto asli kamera (digiCamControl: web server + folder sesi)
 $('pickcam').onclick=async()=>{
  if(!window.showDirectoryPicker)return msg('Pilih folder butuh Chrome atau Edge.');
@@ -659,6 +659,7 @@ async function startR50(){
  try{await listCams()}catch{}}
 if(window.AndroidCam){
  $('usecam').checked=true;
+ try{$('pickcam').parentElement.style.display='none';$('camurl').parentElement.style.display='none';$('usecam').parentElement.lastChild.textContent=' Pakai kamera Canon lewat kabel USB (foto asli)'}catch(e){}
  ['400 20px "Segoe UI"','700 20px "Segoe UI"','20px Impact'].forEach(f=>document.fonts.load(f));
  window.__folder=n=>{$('dirname').textContent='Folder: '+n+' (tersimpan, dipakai otomatis)';svst()};
  const fn=AndroidCam.folderName();if(fn)$('dirname').textContent='Folder: '+fn+' (tersimpan, dipakai otomatis)';svst();
