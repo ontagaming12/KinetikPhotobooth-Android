@@ -141,7 +141,7 @@ class MainActivity : Activity() {
         val u = contentResolver.insert(if (vid) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v) ?: return null
         return contentResolver.openOutputStream(u)
     }
-    private fun saveBytes(path: String, bytes: ByteArray) { openOut(path, "image/jpeg")?.use { it.write(bytes) } }
+    private fun saveBytes(path: String, bytes: ByteArray) { openOut(path, if (path.endsWith(".png", true)) "image/png" else "image/jpeg")?.use { it.write(bytes) } }
     private var vout: java.io.OutputStream? = null
 
     private fun connect() {
