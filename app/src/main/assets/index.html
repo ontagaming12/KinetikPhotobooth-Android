@@ -195,7 +195,7 @@ background:radial-gradient(ellipse at 50% 0%,rgba(255,207,74,.24),transparent 55
 <label class="chk"><input id="twin" type="checkbox"> Template baru adalah strip kembar (lubang sejajar = foto sama)</label>
 <small id="fmsg" style="color:var(--mt)">Tips: warnai tiap lubang foto di Canva dengan hijau #00FF00, atau klik Tandai lubang. Template tersimpan, tidak perlu unggah ulang.</small>
 <div id="tlist"></div>
-<div><button id="tpl">Unduh template area foto</button></div>
+<div><button id="tpl">Unduh template area foto (frame yang dicentang)</button></div>
 <label class="chk"><input id="pickf" type="checkbox" checked> Tamu memilih frame sebelum mulai foto</label>
 <div class="row"><label>Foto cadangan (untuk dipilih tamu)<input id="nextra" type="number" min="0" max="6" value="0"></label>
 <label>Jumlah foto jika frame dipilih setelah foto<input id="nshots" type="number" min="1" max="10" value="4"></label></div>
@@ -377,10 +377,10 @@ async function prep(r){if(PC[r.id])return PC[r.id];
   x.drawImage(im,0,0,t.W,1800);const d=x.getImageData(0,0,t.W,1800);
   t.holes=(r.seeds&&r.seeds.length)?seedHoles(d.data,t.W,1800,r.seeds,r.tol||40):findHoles(d.data,t.W,1800);x.putImageData(d,0,0);t.img=c}
  return PC[r.id]=t}
-function renderT(){$('tlist').innerHTML=TPL.map(r=>`<div class="tr"><label class="chk"><input type="checkbox" data-on="${r.id}" ${r.on?'checked':''}> ${r.name.replace(/[<>&"]/g,'')}</label>${r.blob?`<span><button data-mk="${r.id}">Tandai lubang</button> <button data-del="${r.id}">Hapus</button></span>`:''}</div>`).join('')}
+function renderT(){$('tlist').innerHTML=TPL.map(r=>`<div class="tr"><label class="chk"><input type="checkbox" data-on="${r.id}" ${r.on?'checked':''}> ${r.name.replace(/[<>&"]/g,'')}</label><span><button data-dl="${r.id}">Unduh template</button>${r.blob?` <button data-mk="${r.id}">Tandai lubang</button> <button data-del="${r.id}">Hapus</button>`:''}</span></div>`).join('');upTH()}
 $('tlist').onchange=e=>{const r=TPL.find(x=>x.id===e.target.dataset.on);if(!r)return;r.on=e.target.checked;
- r.blob?dbx('put',r):localStorage.setItem('pb_on_'+r.id,r.on?1:0)};
-$('tlist').onclick=e=>{const m=e.target.dataset.mk;if(m){mkOpen(TPL.find(x=>x.id===m));return}const id=e.target.dataset.del;if(!id)return;dbx('delete',id);TPL=TPL.filter(x=>x.id!==id);renderT()};
+ r.blob?dbx('put',r):localStorage.setItem('pb_on_'+r.id,r.on?1:0);upTH()};
+$('tlist').onclick=e=>{const dl1=e.target.dataset.dl;if(dl1){const r=TPL.find(x=>x.id===dl1);if(r)dlTpl([r.layout]);return}const m=e.target.dataset.mk;if(m){mkOpen(TPL.find(x=>x.id===m));return}const id=e.target.dataset.del;if(!id)return;dbx('delete',id);TPL=TPL.filter(x=>x.id!==id);renderT()};
 $('frame').onchange=async e=>{let m='';
  for(const f of e.target.files){const r={id:'t'+Date.now()+Math.random().toString(36).slice(2,5),name:f.name.replace(/\.png$/i,''),blob:f,layout:$('layout').value,twin:$('twin').checked,on:true};
   await dbx('put',r);TPL.push(r);const t=await prep(r);
@@ -391,16 +391,21 @@ $('frame').onchange=async e=>{let m='';
  const d=sv.find(r=>r.id==='dir');if(d&&d.h){dir=d.h;$('dirname').textContent='Folder: '+dir.name+' (tersimpan, dipakai otomatis)';svst()}})();
 const dlA=(n,b)=>new Promise(ok=>{const r=new FileReader();r.onload=()=>{let v=false;try{v=AndroidCam.save(n,r.result.split(',')[1])}catch(e){}ok(v)};r.readAsDataURL(b)});
 function dl(b,n){if(window.AndroidCam){dlA(n,b);return}const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=n;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
-$('tpl').onclick=()=>{const l=L[$('layout').value],W=l.W||1200,c=document.createElement('canvas');c.width=W;c.height=1800;
- const x=c.getContext('2d');x.fillStyle='#d9d4c8';x.fillRect(0,0,W,1800);
- x.fillStyle='#00FF00';slotsOf(l).forEach(s=>x.fillRect(...s));
- c.toBlob(async b=>{const nm='template-'+$('layout').value+'.png',lab=$('layout').selectedOptions[0].textContent.trim();
-  if(window.AndroidCam){const ok=await dlA(nm,b),fn=AndroidCam.folderName(),where=fn?('folder "'+fn+'"'):'Galeri, album Kinetik (Pictures/Kinetik)';
-   const t=ok?'✓ Template berhasil diunduh\n'+lab+'\nNama file: '+nm+'\nTersimpan di: '+where+'\n(Jika nama sudah ada, Android menambah (1) di belakangnya)':'✗ Gagal menyimpan template.\nCoba pilih folder simpan lagi, lalu ulangi.';
-   $('fmsg').textContent=t.replace(/\n/g,' · ');toast(t,ok)}
-  else{dl(b,nm);toast('✓ Template diunduh\n'+lab+'\n'+nm,true)}})};
-const tplHint=document.createElement('small');tplHint.style.cssText='display:block;color:var(--mt);margin-top:4px';$('tpl').after(tplHint);
-const upTH=()=>{tplHint.textContent='Yang akan diunduh: '+$('layout').selectedOptions[0].textContent.trim()+' → file template-'+$('layout').value+'.png'};
+function layLabel(k){const o=[...$('layout').options].find(o=>o.value===k);return o?o.textContent.trim():k}
+function tplBlob(k){return new Promise(res=>{const l=L[k],W=l.W||1200,c=document.createElement('canvas');c.width=W;c.height=1800;
+ const x=c.getContext('2d');x.fillStyle='#d9d4c8';x.fillRect(0,0,W,1800);x.fillStyle='#00FF00';slotsOf(l).forEach(q=>x.fillRect(...q));c.toBlob(res)})}
+async function dlTpl(keys){
+ const out=[];let fail=0;
+ for(const k of keys){const b=await tplBlob(k),nm='template-'+k+'.png';
+  if(window.AndroidCam){const ok=await dlA(nm,b);if(ok)out.push('✓ '+layLabel(k)+' → '+nm);else{fail++;out.push('✗ GAGAL: '+layLabel(k))}}
+  else{dl(b,nm);out.push('✓ '+layLabel(k)+' → '+nm)}}
+ let where='';if(window.AndroidCam){const fn=AndroidCam.folderName();where='\nTersimpan di: '+(fn?'folder "'+fn+'"':'Galeri, album Kinetik (Pictures/Kinetik)')}
+ const t=(fail?'Ada yang gagal disimpan.\n':'Template berhasil diunduh ('+keys.length+' file)\n')+out.join('\n')+where;
+ $('fmsg').textContent=t.replace(/\n/g,' · ');toast(t,!fail)}
+$('tpl').onclick=()=>{const ks=[...new Set(TPL.filter(r=>r.on).map(r=>r.layout))];dlTpl(ks.length?ks:[$('layout').value])};
+function upTH(){let h=$('tplhint');if(!h){h=document.createElement('small');h.id='tplhint';h.style.cssText='display:block;color:var(--mt);margin-top:4px';$('tpl').after(h)}
+ const ks=[...new Set(TPL.filter(r=>r.on).map(r=>r.layout))];
+ h.textContent=ks.length?'Akan diunduh (sesuai frame yang dicentang): '+ks.map(layLabel).join(' + '):'Tidak ada frame dicentang, diunduh sesuai Layout acuan: '+layLabel($('layout').value)}
 $('layout').addEventListener('change',upTH);upTH();
 function toast(t,ok){let e=$('toastx');if(!e){e=document.createElement('div');e.id='toastx';
   e.style.cssText='position:fixed;left:50%;bottom:28px;transform:translateX(-50%);max-width:92vw;padding:14px 20px;border-radius:16px;color:#fff;font-size:16px;line-height:1.45;text-align:center;white-space:pre-line;z-index:99999;box-shadow:0 8px 30px rgba(0,0,0,.45);pointer-events:none';document.body.append(e)}
