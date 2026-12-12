@@ -130,6 +130,21 @@ class MainActivity : Activity() {
     override fun onActivityResult(req: Int, res: Int, data: Intent?) {
         super.onActivityResult(req, res, data)
         if (req == 2) { fileCb?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(res, data)); fileCb = null }
+        if (req == 4) {
+            val clip = data?.clipData
+            val uris = if (res != RESULT_OK) emptyList<Uri>()
+                else if (clip != null) (0 until clip.itemCount).map { clip.getItemAt(it).uri }
+                else listOfNotNull(data?.data)
+            if (uris.isEmpty()) js("window.__tplErr&&window.__tplErr('tidak ada file yang dipilih')")
+            else Thread {
+                for (u in uris) try {
+                    val name = DocumentFile.fromSingleUri(this, u)?.name ?: "template.png"
+                    val bytes = contentResolver.openInputStream(u)?.use { it.readBytes() } ?: throw Exception("file tidak bisa dibuka")
+                    val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                    js("window.__tpl&&window.__tpl(${JSONObject.quote(name)},'$b64')")
+                } catch (e: Exception) { js("window.__tplErr&&window.__tplErr(${JSONObject.quote(e.toString())})") }
+            }.start()
+        }
         if (req == 3 && res == RESULT_OK && data?.data != null) {
             val u = data.data!!
             contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
@@ -292,6 +307,14 @@ class MainActivity : Activity() {
         }
         @JavascriptInterface fun liveStop() { live = false; Thread { try { cam?.stopLive() } catch (e: Exception) {} }.start() }
 
+        @JavascriptInterface fun pickTpl() {
+            runOnUiThread {
+                try {
+                    startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("image/*")
+                        .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), 4)
+                } catch (e: Exception) { js("window.__tplErr&&window.__tplErr(${JSONObject.quote(e.toString())})") }
+            }
+        }
         @JavascriptInterface fun pickFolder() {
             runOnUiThread {
                 startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
