@@ -226,6 +226,9 @@ background:radial-gradient(ellipse at 50% 0%,rgba(255,207,74,.24),transparent 55
 <label class="chk"><input id="usecam" type="checkbox"> Pakai foto asli Canon (24MP lewat EOS Utility atau digiCamControl)</label>
 <div class="row"><button id="pickcam">Pilih folder foto kamera</button><span id="camname">Belum dipilih (pilih folder induk, mis. E:\APK PHOTOBOOTH\Kamera; subfolder tanggal otomatis dibaca)</span></div>
 <label>Alamat pemicu shutter (EOS Utility helper = 5514, digiCamControl = 5513)<input id="camurl" value="http://localhost:5514"></label>
+<label>Alamat laptop untuk cetak (mis. 192.168.1.20:8765). Kalau diisi, cetak dikirim ke laptop dan memakai pengaturan printer di laptop; kosong = tidak dipakai<input id="lapip" placeholder="192.168.1.20:8765"></label>
+<label>PIN print server laptop (isi hanya kalau server memakai PIN)<input id="lappin" placeholder="kosong"></label>
+<div class="row"><button id="lapt">Tes sambungan ke laptop</button><span id="lapst" style="color:var(--mt);font-size:14px"></span></div>
 <label>Alamat IP printer Epson untuk cetak langsung tanpa dialog (mis. 192.168.1.50; kosong = pakai dialog cetak Android)<input id="ippip" placeholder="192.168.1.50"></label>
 <label class="chk"><input id="recvid" type="checkbox" checked> Rekam video seluruh sesi (MP4 HD, disimpan bersama foto)</label>
 <div class="row"><button id="camlog">Lihat log kamera (USB)</button><button id="camre">Sambung ulang kamera</button></div><pre id="camlogout" style="white-space:pre-wrap;font-size:11px"></pre>
@@ -283,7 +286,7 @@ const L={
 const slotsOf=l=>(l.dup?[0,600]:[0]).flatMap(o=>l.slots.map(s=>[s[0]+o,s[1],s[2],s[3]]));
 const msg=t=>$('msg').textContent=t||'';
 // simpan pengaturan
-['title','layout','cd','bg','fg','auto','mirror','paper','copies','ox','oy','twin','nshots','fit','sheets','pickf','nextra','smode','rtime','usecam','camurl','ippip','recvid','athm','uselv','lvtft'].forEach(id=>{const e=$(id),c=e.type==='checkbox';
+['title','layout','cd','bg','fg','auto','mirror','paper','copies','ox','oy','twin','nshots','fit','sheets','pickf','nextra','smode','rtime','usecam','camurl','ippip','lapip','lappin','recvid','athm','uselv','lvtft'].forEach(id=>{const e=$(id),c=e.type==='checkbox';
  try{const v=localStorage.getItem('pb_'+id);if(v!==null){c?e.checked=v==='1':e.value=v}}catch{}
  e.addEventListener('change',()=>{try{localStorage.setItem('pb_'+id,c?(e.checked?1:0):e.value)}catch{}})});
 // kamera
@@ -511,12 +514,23 @@ function sheet(){
   [Y,Y+h].forEach(b=>{x.moveTo(L0-20,b);x.lineTo(L0-5,b);x.moveTo(R0+5,b);x.lineTo(R0+20,b)});x.stroke()}
  return c}
 async function doPrint(){
+ if(window.AndroidCam&&$('lapip').value.trim()){const b=await toBlob(sheet(),.98),n=Math.max(1,Math.min(20,+$('sheets').value||1)),r=new FileReader();
+  r.onload=()=>{window.__lap=(ok,m)=>{let t=m;try{const j=JSON.parse(m);t=j.ok?'':(j.error||m)}catch(e){}$('st').textContent=ok?'Dikirim ke laptop, sedang dicetak':'Gagal kirim ke laptop: '+t};
+   $('st').textContent='Mengirim ke laptop...';let a=$('lapip').value.trim();if(!a.includes(':'))a+=':8765';
+   AndroidCam.lap(a,$('lappin').value.trim(),$('paper').value,n,r.result.split(',')[1])};r.readAsDataURL(b);return}
  if(window.AndroidCam&&$('ippip').value.trim()){const b=await toBlob(sheet(),.98),n=Math.max(1,Math.min(20,+$('sheets').value||1)),r=new FileReader();
   r.onload=()=>{window.__ipp=(ok,m)=>{$('st').textContent=ok?'Dikirim ke printer':'Gagal cetak: '+m};$('st').textContent='Mengirim ke printer...';AndroidCam.ipp($('ippip').value.trim(),$('paper').value,n,r.result.split(',')[1])};r.readAsDataURL(b);return}
  $('pgs').textContent=$('paper').value==='a4'?'@page{size:A4;margin:0}@media print{#pw img{width:210mm;height:297mm;break-after:page}#pw img:last-child{break-after:auto}}':'@page{size:4in 6in;margin:0}@media print{#pw img{width:4in;height:6in;break-after:page}#pw img:last-child{break-after:auto}}';
  const b=await toBlob(sheet(),.98),u=URL.createObjectURL(b),n=Math.max(1,Math.min(20,+$('sheets').value||1)),w=$('pw');w.innerHTML='';
  const ims=[...Array(n)].map(()=>{const im=new Image();im.src=u;w.append(im);return im});
  await Promise.all(ims.map(im=>im.decode().catch(()=>{})));setTimeout(()=>window.AndroidCam?AndroidCam.print($('paper').value):window.print(),250)}
+$('lapt').onclick=()=>{
+ if(!window.AndroidCam){$('lapst').textContent='Hanya di aplikasi Android';return}
+ let a=$('lapip').value.trim();if(!a){$('lapst').textContent='Isi alamat laptop dulu';return}if(!a.includes(':'))a+=':8765';
+ $('lapst').textContent='Menghubungi laptop...';
+ window.__lapPing=(ok,m)=>{if(!ok){$('lapst').textContent='Tidak tersambung: '+m;return}
+  let t='Tersambung';try{const j=JSON.parse(m);t='Tersambung. Printer default: '+(j.default||'-')}catch(e){}$('lapst').textContent=t};
+ AndroidCam.lapPing(a)};
 $('tprint').onclick=async()=>{const n=nShots(),sh=[];
  for(let i=0;i<n;i++){const c=document.createElement('canvas');c.width=1280;c.height=720;const x=c.getContext('2d');
   x.fillStyle='#8aa4b8';x.fillRect(0,0,1280,720);x.fillStyle='#fff';x.font='bold 200px sans-serif';x.textAlign='center';x.fillText('Foto '+(i+1),640,420);sh.push(c)}
