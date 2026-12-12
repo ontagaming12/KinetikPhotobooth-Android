@@ -376,7 +376,7 @@ const dbp=new Promise((ok,no)=>{try{const q=indexedDB.open('kinetik',1);q.onupgr
 const dbx=async(m,a)=>{try{const d=await dbp;return await new Promise(r=>{const q=d.transaction('t',m==='getAll'?'readonly':'readwrite').objectStore('t')[m](a);q.onsuccess=()=>r(q.result);q.onerror=()=>r(null)})}catch{return null}};
 async function prep(r){if(PC[r.id])return PC[r.id];
  const t={id:r.id,name:r.name,layout:r.layout,twin:r.twin,img:null,holes:null};
- if(r.blob){const im=new Image();await new Promise(ok=>{im.onload=ok;im.src=URL.createObjectURL(r.blob)});
+ if(r.blob){const im=new Image();await new Promise((ok,no)=>{im.onload=ok;im.onerror=()=>no(Error('gambar tidak bisa dibuka, pastikan PNG asli'));im.src=URL.createObjectURL(r.blob)});
   t.W=(im.naturalWidth/im.naturalHeight)<0.45?600:1200;
   const c=document.createElement('canvas');c.width=t.W;c.height=1800;const x=c.getContext('2d');
   x.drawImage(im,0,0,t.W,1800);const d=x.getImageData(0,0,t.W,1800);
@@ -386,11 +386,19 @@ function renderT(){$('tlist').innerHTML=TPL.map(r=>`<div class="tr"><label class
 $('tlist').onchange=e=>{const r=TPL.find(x=>x.id===e.target.dataset.on);if(!r)return;r.on=e.target.checked;
  r.blob?dbx('put',r):localStorage.setItem('pb_on_'+r.id,r.on?1:0);upTH()};
 $('tlist').onclick=e=>{const dl1=e.target.dataset.dl;if(dl1){const r=TPL.find(x=>x.id===dl1);if(r)dlTpl([r.layout]);return}const m=e.target.dataset.mk;if(m){mkOpen(TPL.find(x=>x.id===m));return}const id=e.target.dataset.del;if(!id)return;dbx('delete',id);TPL=TPL.filter(x=>x.id!==id);renderT()};
-$('frame').onchange=async e=>{let m='';
- for(const f of e.target.files){const r={id:'t'+Date.now()+Math.random().toString(36).slice(2,5),name:f.name.replace(/\.png$/i,''),blob:f,layout:$('layout').value,twin:$('twin').checked,on:true};
-  await dbx('put',r);TPL.push(r);const t=await prep(r);
-  m+=`${f.name}: ${t.holes?t.holes.length+' lubang hijau':'tidak ada lubang hijau, silakan Tandai lubang'}. `;if(!t.holes&&e.target.files.length===1)setTimeout(()=>mkOpen(r),50)}
- e.target.value='';renderT();$('fmsg').textContent='Tersimpan. '+m};
+$('frame').onchange=async e=>{const files=[...e.target.files],say=t=>{$('fmsg').textContent=t};
+ if(!files.length)return say('Tidak ada file yang diterima dari tablet.');
+ let m='';
+ for(const f of files){try{
+  say('Membaca '+f.name+'...');
+  const buf=await f.arrayBuffer();if(!buf.byteLength)throw Error('file kosong atau belum selesai diunduh');
+  const r={id:'t'+Date.now()+Math.random().toString(36).slice(2,5),name:f.name.replace(/\.png$/i,''),blob:new Blob([buf],{type:'image/png'}),layout:$('layout').value,twin:$('twin').checked,on:true};
+  const t=await prep(r),saved=await dbx('put',r);
+  TPL.push(r);renderT();
+  m+=`${f.name}: ${t.holes?t.holes.length+' lubang hijau':'tidak ada lubang hijau, silakan Tandai lubang'}${saved?'':' (GAGAL disimpan permanen)'}. `;
+  if(!t.holes&&files.length===1)setTimeout(()=>mkOpen(r),50)
+ }catch(err){m+=`${f.name}: GAGAL, ${err&&err.message||err}. `}}
+ e.target.value='';renderT();say(m);toast(m,!m.includes('GAGAL'))};
 (async()=>{const sv=(await dbx('getAll'))||[];TPL=[...BI,...sv.filter(r=>r.id!=='dir'&&r.id!=='camdir')];renderT();
  const cd=sv.find(r=>r.id==='camdir');if(cd&&cd.h){camDir=cd.h;$('camname').textContent='Folder kamera: '+camDir.name}
  const d=sv.find(r=>r.id==='dir');if(d&&d.h){dir=d.h;$('dirname').textContent='Folder: '+dir.name+' (tersimpan, dipakai otomatis)';svst()}})();
@@ -565,7 +573,7 @@ function askStep(g,i,n){return new Promise(res=>{
 $('stre').onclick=()=>stepRes&&stepRes('retry');$('snx').onclick=()=>stepRes&&stepRes('next');
 async function run(){
  if(busy)return;busy=true;$('start').hidden=true;
- const ts=await Promise.all(TPL.filter(r=>r.on).map(prep));if(!ts.length)ts.push(await prep(TPL[0]));
+ const ts=(await Promise.all(TPL.filter(r=>r.on).map(r=>prep(r).catch(()=>null)))).filter(Boolean);if(!ts.length)ts.push(await prep(TPL[0]));
  let t=null,n=0;cur=null;
  for(;;){
   t=null;
@@ -598,7 +606,7 @@ function readyBox(t,n,canChange){return new Promise(res=>{
  go.onclick=()=>done(true);$('rdyBack').onclick=()=>done(false)})}
 async function showRev(){
  ov.textContent='';ov.className='t';ov.textContent='Menyiapkan pilihan...';
- const ts=await Promise.all(TPL.filter(r=>r.on).map(prep));if(!ts.length)ts.push(await prep(TPL[0]));
+ const ts=(await Promise.all(TPL.filter(r=>r.on).map(r=>prep(r).catch(()=>null)))).filter(Boolean);if(!ts.length)ts.push(await prep(TPL[0]));
  TU=shots.map(c=>small(c,360));
  $('tpls').innerHTML='';
  ts.forEach(t=>{const im=new Image();im.className='tp';im.alt=t.name;im.src=small(compose(shots,t),420);
@@ -660,7 +668,7 @@ function peopleFor(t){const n=need(t),sh=[],em=['😎','🥳','🤪','😍','�
   x.font='60px "Segoe UI Emoji",sans-serif';x.fillText(i%2?'✨':'💖',560,70);sh.push(c)}
  const so=sel,ao=adj;sel=[];adj=[];const c=compose(sh,t);sel=so;adj=ao;return c}
 async function buildWall(){if(wallBusy)return;wallBusy=1;try{
- const ts=await Promise.all(TPL.filter(r=>r.on).map(prep));if(!ts.length)ts.push(await prep(TPL[0]));
+ const ts=(await Promise.all(TPL.filter(r=>r.on).map(r=>prep(r).catch(()=>null)))).filter(Boolean);if(!ts.length)ts.push(await prep(TPL[0]));
  const u=ts.map(t=>small(peopleFor(t),360)),W=$('wl');W.innerHTML='';
  [[0,'up',48],[1,'dn',60,1],[2,'up',54,1],[3,'dn',42]].forEach(([ci,dir,d,inn])=>{
   const col=document.createElement('div');col.className=`col c${ci} ${dir}${inn?' in':''}`;col.style.setProperty('--d',d+'s');
