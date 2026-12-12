@@ -11,6 +11,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbEndpoint
 import android.hardware.usb.UsbInterface
 import android.hardware.usb.UsbManager
@@ -41,6 +42,11 @@ class MainActivity : Activity() {
     @Volatile private var cam: Ptp? = null
     @Volatile private var live = false
     private var liveGen = 0
+    @Volatile private var conn: UsbDeviceConnection? = null
+    @Volatile private var camDev: UsbDevice? = null
+    @Volatile private var liveBoth = false
+    @Volatile private var reconnTry = 0
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
     private var fileCb: ValueCallback<Array<Uri>>? = null
     private val logBuf = StringBuilder()
     private val ACTION = "id.kinetik.photobooth.USB_PERM"
@@ -52,6 +58,18 @@ class MainActivity : Activity() {
 
     private val permReceiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) { connect() }
+    }
+
+    private val detachReceiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            @Suppress("DEPRECATION")
+            val d = i.getParcelableExtra<UsbDevice>(UsbManager.EXTRA_DEVICE)
+            if (d != null && d.vendorId == 0x04A9) {
+                log("Kamera dicabut dari USB")
+                closeCam()
+                js("window.__camLost&&window.__camLost('dicabut')")
+            }
+        }
     }
 
     override fun onCreate(b: Bundle?) {
@@ -79,6 +97,9 @@ class MainActivity : Activity() {
         val f = IntentFilter(ACTION)
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(permReceiver, f, Context.RECEIVER_NOT_EXPORTED)
         else registerReceiver(permReceiver, f)
+        val df = IntentFilter(UsbManager.ACTION_USB_DEVICE_DETACHED)
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(detachReceiver, df, Context.RECEIVER_EXPORTED)
+        else registerReceiver(detachReceiver, df)
 
         val loader = WebViewAssetLoader.Builder()
             .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
@@ -117,8 +138,13 @@ class MainActivity : Activity() {
         }
     }
 
-    override fun onNewIntent(i: Intent) { super.onNewIntent(i); connect() }
-    override fun onDestroy() { live = false; try { unregisterReceiver(permReceiver) } catch (e: Exception) {}; super.onDestroy() }
+    override fun onNewIntent(i: Intent) { super.onNewIntent(i); reconnTry = 0; connect() }
+    override fun onDestroy() {
+        live = false; handler.removeCallbacksAndMessages(null)
+        try { unregisterReceiver(permReceiver) } catch (e: Exception) {}
+        try { unregisterReceiver(detachReceiver) } catch (e: Exception) {}
+        closeCam(); super.onDestroy()
+    }
 
     private fun treeUri(): Uri? = prefs.getString("tree", null)?.let { Uri.parse(it) }
     private fun folderName(): String = treeUri()?.let { DocumentFile.fromTreeUri(this, it)?.name } ?: ""
@@ -148,9 +174,13 @@ class MainActivity : Activity() {
     }
     private var vout: java.io.OutputStream? = null
 
-    private fun connect() {
+    private fun connect(force: Boolean = false) {
         if (!::usb.isInitialized) return
-        try { connectInner() } catch (e: Exception) { log("connect gagal: $e") }
+        try {
+            val cd = camDev
+            if (!force && cam != null && cd != null && usb.deviceList.values.any { it.deviceId == cd.deviceId }) return
+            connectInner()
+        } catch (e: Exception) { log("connect gagal: $e") }
     }
 
     private fun connectInner() {
@@ -163,39 +193,73 @@ class MainActivity : Activity() {
         open(d)
     }
 
-    private fun open(d: UsbDevice) {
-        Thread {
-            try {
-                val conn = usb.openDevice(d) ?: throw Exception("openDevice gagal")
-                var ifc: UsbInterface? = null
-                for (i in 0 until d.interfaceCount) if (d.getInterface(i).interfaceClass == 6) ifc = d.getInterface(i)
-                if (ifc == null) throw Exception("Tidak ada interface PTP. Set kamera ke Photo Import/Remote Control")
-                conn.claimInterface(ifc, true)
-                var inE: UsbEndpoint? = null; var outE: UsbEndpoint? = null; var evE: UsbEndpoint? = null
-                for (k in 0 until ifc.endpointCount) {
-                    val e = ifc.getEndpoint(k)
-                    if (e.type == UsbConstants.USB_ENDPOINT_XFER_BULK && e.direction == UsbConstants.USB_DIR_IN) inE = e
-                    else if (e.type == UsbConstants.USB_ENDPOINT_XFER_BULK) outE = e
-                    else if (e.type == UsbConstants.USB_ENDPOINT_XFER_INT) evE = e
-                }
-                val p = Ptp(conn, inE!!, outE!!, evE, ::log)
-                p.open(); cam = p
-                log("Tersambung ke ${d.productName ?: "kamera Canon"}")
-                js("window.__camReady&&window.__camReady()")
-            } catch (e: Exception) { cam = null; log("Gagal menyambung: $e") }
-        }.start()
+    /** Tutup sambungan USB lama dengan benar supaya sambung ulang tidak tersangkut. */
+    private fun closeCam() {
+        live = false
+        val c = conn; conn = null; cam = null
+        try { c?.close() } catch (e: Exception) {}
+    }
+
+    /** Sambung ulang otomatis tanpa batas jumlah; jeda makin panjang sampai maksimal 8 detik. */
+    private fun scheduleReconnect() {
+        if (usb.deviceList.values.none { it.vendorId == 0x04A9 }) return   // kamera tidak ada: tunggu dicolok
+        val delay = minOf(1500L * (1 + reconnTry), 8000L); reconnTry++
+        handler.postDelayed({ if (cam == null) connect() }, delay)
+    }
+
+    private fun open(d: UsbDevice) { Thread { openNow(d) }.start() }
+
+    private fun openNow(d: UsbDevice): Boolean {
+        var c: UsbDeviceConnection? = null
+        try {
+            closeCam()
+            val conn2 = usb.openDevice(d) ?: throw Exception("openDevice gagal")
+            c = conn2
+            var ifc: UsbInterface? = null
+            for (i in 0 until d.interfaceCount) if (d.getInterface(i).interfaceClass == 6) ifc = d.getInterface(i)
+            if (ifc == null) throw Exception("Tidak ada interface PTP. Set kamera ke Photo Import/Remote Control")
+            conn2.claimInterface(ifc, true)
+            var inE: UsbEndpoint? = null; var outE: UsbEndpoint? = null; var evE: UsbEndpoint? = null
+            for (k in 0 until ifc.endpointCount) {
+                val e = ifc.getEndpoint(k)
+                if (e.type == UsbConstants.USB_ENDPOINT_XFER_BULK && e.direction == UsbConstants.USB_DIR_IN) inE = e
+                else if (e.type == UsbConstants.USB_ENDPOINT_XFER_BULK) outE = e
+                else if (e.type == UsbConstants.USB_ENDPOINT_XFER_INT) evE = e
+            }
+            val p = Ptp(conn2, inE!!, outE!!, evE, ::log)
+            p.both = liveBoth
+            p.open()
+            conn = conn2; camDev = d; cam = p; reconnTry = 0
+            log("Tersambung ke ${d.productName ?: "kamera Canon"}")
+            js("window.__camReady&&window.__camReady()")
+            return true
+        } catch (e: Exception) {
+            cam = null
+            try { c?.close() } catch (x: Exception) {}
+            log("Gagal menyambung: $e")
+            scheduleReconnect()
+            return false
+        }
     }
 
     inner class Bridge {
         @JavascriptInterface fun connected(): Boolean = cam != null
-        @JavascriptInterface fun reconnect() { runOnUiThread { connect() } }
+        @JavascriptInterface fun reconnect() { runOnUiThread { reconnTry = 0; connect(true) } }
+        @JavascriptInterface fun setLiveBoth(b: Boolean) { liveBoth = b; cam?.let { it.both = b; it.resetLive() } }
         @JavascriptInterface fun log(): String = synchronized(logBuf) { logBuf.toString() }
 
         @JavascriptInterface fun shoot() {
             Thread {
                 val ok = try {
                     val p = cam ?: throw Exception("Kamera belum tersambung")
-                    File(pub, "shot.jpg").writeBytes(p.shoot()); true
+                    val bytes = try { p.shoot() } catch (e: Exception) {
+                        if (e.message?.contains("USB") != true) throw e
+                        log("USB bermasalah saat jepret ($e). Sambung ulang lalu coba sekali lagi")
+                        val d = camDev ?: usb.deviceList.values.firstOrNull { it.vendorId == 0x04A9 } ?: throw e
+                        if (!usb.hasPermission(d) || !openNow(d)) throw e
+                        (cam ?: throw e).shoot()
+                    }
+                    File(pub, "shot.jpg").writeBytes(bytes); true
                 } catch (e: Exception) { log("Jepret gagal: $e"); false }
                 js("window.__shot&&window.__shot($ok)")
             }.start()
@@ -204,18 +268,29 @@ class MainActivity : Activity() {
         @JavascriptInterface fun liveStart() {
             val g = ++liveGen; live = true
             Thread {
-                val tmp = File(pub, "live.tmp"); val dst = File(pub, "live.jpg"); var fails = 0
+                val tmp = File(pub, "live.tmp"); val dst = File(pub, "live.jpg"); var fails = 0; var usbFails = 0
                 while (live && g == liveGen) {
                     try {
                         val p = cam
                         if (p == null) { Thread.sleep(500); continue }
                         val f = p.liveFrame()
-                        if (f == null) Thread.sleep(100) else { tmp.writeBytes(f); tmp.renameTo(dst); fails = 0 }
-                    } catch (e: Exception) { if (fails++ % 20 == 0) log("Live view: $e"); Thread.sleep(300) }
+                        if (f == null) Thread.sleep(100) else { tmp.writeBytes(f); tmp.renameTo(dst); fails = 0; usbFails = 0 }
+                    } catch (e: Exception) {
+                        if (fails++ % 20 == 0) log("Live view: $e")
+                        if (e.message?.contains("USB") == true) usbFails++ else usbFails = 0
+                        if (usbFails >= 4 && g == liveGen) {
+                            closeCam()
+                            log("Sambungan USB ke kamera terputus, menyambung ulang otomatis")
+                            js("window.__camLost&&window.__camLost('terputus')")
+                            runOnUiThread { scheduleReconnect() }
+                            break
+                        }
+                        Thread.sleep(300)
+                    }
                 }
             }.start()
         }
-        @JavascriptInterface fun liveStop() { live = false }
+        @JavascriptInterface fun liveStop() { live = false; Thread { try { cam?.stopLive() } catch (e: Exception) {} }.start() }
 
         @JavascriptInterface fun pickFolder() {
             runOnUiThread {
