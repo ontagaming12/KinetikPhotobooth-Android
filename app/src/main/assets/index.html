@@ -184,6 +184,8 @@ background:radial-gradient(ellipse at 50% 0%,rgba(255,207,74,.24),transparent 55
 <div><h1>Kinetik Photobooth</h1><small style="color:var(--mt)">Pengaturan acara</small></div>
 <details class="sec" open><summary>1. Kamera dan acara</summary><div class="sb">
 <label>Kamera <select id="cam"></select></label>
+<label class="chk" id="lvrow"><input id="uselv" type="checkbox" checked> Pakai live view Canon lewat USB (hilangkan centang kalau tidak perlu: layar booth memakai kamera HP, layar kamera Canon tetap normal)</label>
+<label class="chk" id="lvtftrow"><input id="lvtft" type="checkbox"> Tampilkan live view juga di layar kamera Canon (uji coba, tergantung tipe kamera, sedikit lebih boros baterai)</label>
 <label>Judul acara <input id="title" value="Our Event"></label>
 <label>Gaya layar awal<select id="athm"><option value="pastel">Pastel awan</option><option value="clean">Terang bersih</option><option value="arcade">Arcade neon</option><option value="plain">Polos (video langsung)</option></select></label>
 <div class="row"><label>Countdown (detik)<input id="cd" type="number" value="3" min="1" max="10"></label>
@@ -281,7 +283,7 @@ const L={
 const slotsOf=l=>(l.dup?[0,600]:[0]).flatMap(o=>l.slots.map(s=>[s[0]+o,s[1],s[2],s[3]]));
 const msg=t=>$('msg').textContent=t||'';
 // simpan pengaturan
-['title','layout','cd','bg','fg','auto','mirror','paper','copies','ox','oy','twin','nshots','fit','sheets','pickf','nextra','smode','rtime','usecam','camurl','ippip','recvid','athm'].forEach(id=>{const e=$(id),c=e.type==='checkbox';
+['title','layout','cd','bg','fg','auto','mirror','paper','copies','ox','oy','twin','nshots','fit','sheets','pickf','nextra','smode','rtime','usecam','camurl','ippip','recvid','athm','uselv','lvtft'].forEach(id=>{const e=$(id),c=e.type==='checkbox';
  try{const v=localStorage.getItem('pb_'+id);if(v!==null){c?e.checked=v==='1':e.value=v}}catch{}
  e.addEventListener('change',()=>{try{localStorage.setItem('pb_'+id,c?(e.checked?1:0):e.value)}catch{}})});
 // kamera
@@ -291,12 +293,12 @@ async function listCams(cur){
  const lb=stream&&stream.getVideoTracks()[0]?stream.getVideoTracks()[0].label:'';
  let i=d.findIndex(x=>x.deviceId===cur);if(i<0)i=d.findIndex(x=>x.label&&x.label===lb);
  $('cam').selectedIndex=Math.max(i,0);
- if(window.AndroidCam){const o=document.createElement('option');o.value='r50';o.textContent='Canon R50 (USB, live view)';const k=$('cam').selectedIndex;$('cam').prepend(o);$('cam').selectedIndex=window.__r50on?0:k+1}
+ if(window.AndroidCam&&$('uselv').checked){const o=document.createElement('option');o.value='r50';o.textContent='Canon R50 (USB, live view)';const k=$('cam').selectedIndex;$('cam').prepend(o);$('cam').selectedIndex=window.__r50on?0:k+1}
 }
 async function startCam(){
  try{
   stream&&stream.getTracks().forEach(t=>t.stop());
-  if(window.AndroidCam){if($('cam').value==='r50')return startR50();window.__r50on=false;AndroidCam.liveStop()}
+  if(window.AndroidCam){if($('uselv').checked&&$('cam').value==='r50')return startR50();window.__r50on=false;AndroidCam.liveStop()}
   const id=$('cam').value;
   const ns=await navigator.mediaDevices.getUserMedia({audio:false,video:{deviceId:id?{exact:id}:undefined,width:{ideal:1920},height:{ideal:1080}}});
   if(window.__r50on){ns.getTracks().forEach(t=>t.stop());return}
@@ -689,12 +691,13 @@ document.addEventListener('keydown',e=>{if(e.code!=='Space'||$('booth').hidden)r
 startCam();
 $('camlog').onclick=()=>{$('camlogout').textContent=window.AndroidCam?AndroidCam.log():'Hanya ada di aplikasi Android'};
 $('camre').onclick=()=>{window.AndroidCam&&AndroidCam.reconnect()};
+if(!window.AndroidCam){$('lvrow').hidden=true;$('lvtftrow').hidden=true}
 let r50run=0;
 async function startR50(){
  stream&&stream.getTracks().forEach(t=>t.stop());
  const cv=document.createElement('canvas');cv.width=1024;cv.height=683;const cx=cv.getContext('2d');
  stream=cv.captureStream(20);vid.srcObject=stream;window.__r50on=true;msg('');
- AndroidCam.liveStart();const my=++r50run;
+ AndroidCam.setLiveBoth($('lvtft').checked);AndroidCam.liveStart();const my=++r50run;
  (async()=>{while(window.__r50on&&r50run===my){
   try{const r=await fetch('/cache/live.jpg?'+Date.now(),{cache:'no-store'});
    if(r.ok){const bm=await createImageBitmap(await r.blob());if(cv.width!==bm.width){cv.width=bm.width;cv.height=bm.height}cx.drawImage(bm,0,0);bm.close()}}catch{}
@@ -706,7 +709,23 @@ if(window.AndroidCam){
  ['400 20px "Segoe UI"','700 20px "Segoe UI"','20px Impact'].forEach(f=>document.fonts.load(f));
  window.__folder=n=>{$('dirname').textContent='Folder: '+n+' (tersimpan, dipakai otomatis)';svst()};
  const fn=AndroidCam.folderName();if(fn)$('dirname').textContent='Folder: '+fn+' (tersimpan, dipakai otomatis)';svst();
- window.__camReady=()=>{if(!window.__r50on)startR50()};
+ AndroidCam.setLiveBoth($('lvtft').checked);
+ window.__camReady=()=>{
+  if(window.__lost){window.__lost=false;toast('✓ Kamera tersambung kembali',true)}
+  if(!$('uselv').checked)return;
+  if(window.__r50on){AndroidCam.setLiveBoth($('lvtft').checked);AndroidCam.liveStart()}else startR50()};
+ window.__camLost=r=>{window.__lost=true;toast(r==='gagal'?'✗ Kamera USB tidak bisa tersambung lagi.\nCek kabel, lalu tekan "Sambung ulang kamera" di pengaturan.':'⚠ Kamera USB '+(r==='dicabut'?'dicabut':'terputus')+'.\nMenyambung ulang otomatis...',false)};
+ const applyLv=async()=>{
+  if($('uselv').checked){
+   if(!$('cam').querySelector('option[value=r50]'))await listCams();
+   if($('cam').querySelector('option[value=r50]')){$('cam').value='r50';return startCam()}
+   return}
+  window.__r50on=false;AndroidCam.liveStop();
+  const o=$('cam').querySelector('option[value=r50]');if(o)o.remove();
+  if($('cam').selectedIndex<0)$('cam').selectedIndex=0;
+  return startCam()};
+ $('uselv').addEventListener('change',applyLv);
+ $('lvtft').addEventListener('change',()=>AndroidCam.setLiveBoth($('lvtft').checked));
  if(AndroidCam.connected())window.__camReady()}
 let vrec=null,lastVid=null;
 function vrecStart(){
