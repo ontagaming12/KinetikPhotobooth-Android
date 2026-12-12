@@ -320,6 +320,41 @@ class MainActivity : Activity() {
                 pm.print("Kinetik Photobooth", web.createPrintDocumentAdapter("Kinetik"), at)
             }
         }
+        /** Kirim gambar hasil ke Kinetik Print Server di laptop (cetak memakai pengaturan printer laptop). */
+        @JavascriptInterface fun lap(addr: String, pin: String, paper: String, copies: Int, b64: String) {
+            Thread {
+                var msg: String
+                val ok = try {
+                    val bytes = Base64.decode(b64, Base64.DEFAULT)
+                    var q = "paper=" + java.net.URLEncoder.encode(paper, "UTF-8") + "&copies=" + copies
+                    if (pin.isNotEmpty()) q += "&pin=" + java.net.URLEncoder.encode(pin, "UTF-8")
+                    val c = java.net.URL("http://" + addr + "/print?" + q).openConnection() as java.net.HttpURLConnection
+                    c.requestMethod = "POST"; c.doOutput = true
+                    c.connectTimeout = 5000; c.readTimeout = 30000
+                    c.setRequestProperty("Content-Type", "image/jpeg")
+                    c.setFixedLengthStreamingMode(bytes.size)
+                    c.outputStream.use { it.write(bytes) }
+                    val code = c.responseCode
+                    msg = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.readText() ?: ""
+                    code in 200..299
+                } catch (e: Exception) { msg = e.toString(); false }
+                log("Cetak laptop: $ok $msg")
+                js("window.__lap&&window.__lap($ok,${JSONObject.quote(msg)})")
+            }.start()
+        }
+        @JavascriptInterface fun lapPing(addr: String) {
+            Thread {
+                var msg: String
+                val ok = try {
+                    val c = java.net.URL("http://" + addr + "/ping").openConnection() as java.net.HttpURLConnection
+                    c.connectTimeout = 4000; c.readTimeout = 6000
+                    val code = c.responseCode
+                    msg = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.readText() ?: ""
+                    code in 200..299
+                } catch (e: Exception) { msg = e.toString(); false }
+                js("window.__lapPing&&window.__lapPing($ok,${JSONObject.quote(msg)})")
+            }.start()
+        }
         @JavascriptInterface fun ipp(ip: String, paper: String, copies: Int, b64: String) {
             Thread {
                 var msg: String
