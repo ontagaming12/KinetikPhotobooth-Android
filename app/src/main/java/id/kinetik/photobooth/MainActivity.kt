@@ -141,7 +141,11 @@ class MainActivity : Activity() {
         val u = contentResolver.insert(if (vid) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v) ?: return null
         return contentResolver.openOutputStream(u)
     }
-    private fun saveBytes(path: String, bytes: ByteArray) { openOut(path, if (path.endsWith(".png", true)) "image/png" else "image/jpeg")?.use { it.write(bytes) } }
+    private fun saveBytes(path: String, bytes: ByteArray): Boolean {
+        val o = openOut(path, if (path.endsWith(".png", true)) "image/png" else "image/jpeg") ?: return false
+        o.use { it.write(bytes) }
+        return true
+    }
     private var vout: java.io.OutputStream? = null
 
     private fun connect() {
@@ -221,8 +225,8 @@ class MainActivity : Activity() {
             }
         }
         @JavascriptInterface fun folderName(): String = this@MainActivity.folderName()
-        @JavascriptInterface fun save(path: String, b64: String) {
-            try { saveBytes(path, Base64.decode(b64, Base64.DEFAULT)) } catch (e: Exception) { log("Simpan gagal: $e") }
+        @JavascriptInterface fun save(path: String, b64: String): Boolean {
+            return try { saveBytes(path, Base64.decode(b64, Base64.DEFAULT)) } catch (e: Exception) { log("Simpan gagal: $e"); false }
         }
 
         @JavascriptInterface fun saveStart(path: String, mime: String) {
