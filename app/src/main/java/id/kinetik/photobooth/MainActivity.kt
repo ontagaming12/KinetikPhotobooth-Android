@@ -44,6 +44,7 @@ class MainActivity : Activity() {
     private var fileCb: ValueCallback<Array<Uri>>? = null
     private val logBuf = StringBuilder()
     private val ACTION = "id.kinetik.photobooth.USB_PERM"
+    private val pub by lazy { File(cacheDir, "pub").also { it.mkdirs() } }
     private val prefs by lazy { getSharedPreferences("kinetik", MODE_PRIVATE) }
 
     private fun log(s: String) { synchronized(logBuf) { logBuf.append(s).append('\n') } }
@@ -81,7 +82,7 @@ class MainActivity : Activity() {
 
         val loader = WebViewAssetLoader.Builder()
             .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
-            .addPathHandler("/cache/", WebViewAssetLoader.InternalStoragePathHandler(this, cacheDir))
+            .addPathHandler("/cache/", WebViewAssetLoader.InternalStoragePathHandler(this, pub))
             .build()
         web = WebView(this)
         web.settings.javaScriptEnabled = true
@@ -190,7 +191,7 @@ class MainActivity : Activity() {
             Thread {
                 val ok = try {
                     val p = cam ?: throw Exception("Kamera belum tersambung")
-                    File(cacheDir, "shot.jpg").writeBytes(p.shoot()); true
+                    File(pub, "shot.jpg").writeBytes(p.shoot()); true
                 } catch (e: Exception) { log("Jepret gagal: $e"); false }
                 js("window.__shot&&window.__shot($ok)")
             }.start()
@@ -199,7 +200,7 @@ class MainActivity : Activity() {
         @JavascriptInterface fun liveStart() {
             val g = ++liveGen; live = true
             Thread {
-                val tmp = File(cacheDir, "live.tmp"); val dst = File(cacheDir, "live.jpg"); var fails = 0
+                val tmp = File(pub, "live.tmp"); val dst = File(pub, "live.jpg"); var fails = 0
                 while (live && g == liveGen) {
                     try {
                         val p = cam
