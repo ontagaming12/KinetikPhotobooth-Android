@@ -20,6 +20,8 @@ class Ptp(
     private var eos = false
     private var lv = false
     private var liveErr = 0
+    private var frames = 0
+    @Volatile var both = false   // true = live view juga di layar kamera (uji coba)
     var ops: Set<Int> = emptySet()
 
     private fun i32(a: ByteArray, o: Int) = ByteBuffer.wrap(a).order(LE).getInt(o)
@@ -100,8 +102,14 @@ class Ptp(
         initEos()
         if (!lv) {
             try { setProp(0xD1B1, 1) } catch (e: Exception) {}
-            log("Live view ke PC -> %04X".format(setProp(0xD1B0, 2).code)); lv = true; Thread.sleep(300)
+            var lr = setProp(0xD1B0, if (both) 3 else 2)
+            if (both && lr.code != 0x2001) {
+                log("Kamera menolak live view di layar kamera (%04X), pakai mode PC saja".format(lr.code))
+                both = false; lr = setProp(0xD1B0, 2)
+            }
+            log("Live view -> %04X (%s)".format(lr.code, if (both) "PC + layar kamera" else "PC")); lv = true; Thread.sleep(300)
         }
+        if (++frames % 60 == 0) tx(0x9116)         // kuras antrean event kamera supaya tidak menumpuk
         val r = tx(0x9153, 0x00200000)
         val d = r.data
         if (r.code != 0x2001 || d == null) { if (++liveErr > 30) { lv = false; liveErr = 0 }; return null }
@@ -113,6 +121,13 @@ class Ptp(
         for (k in d.size - 2 downTo s) if (d[k] == 0xFF.toByte() && d[k + 1] == 0xD9.toByte()) { e = k + 2; break }
         return if (e > s) d.copyOfRange(s, e) else null
     }
+
+    @Synchronized
+    fun resetLive() { lv = false }
+
+    /** Matikan live view di kamera supaya layar kamera normal kembali. */
+    @Synchronized
+    fun stopLive() { if (lv) { try { setProp(0xD1B0, 0) } catch (e: Exception) {}; lv = false } }
 
     @Synchronized
     fun shoot(): ByteArray = try { shootOnce() } catch (e: Exception) {
