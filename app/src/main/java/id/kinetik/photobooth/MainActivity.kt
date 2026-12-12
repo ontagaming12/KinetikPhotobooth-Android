@@ -55,6 +55,22 @@ class MainActivity : Activity() {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        val lastCrash = prefs.getString("crash", null)
+        Thread.setDefaultUncaughtExceptionHandler { _, e ->
+            try { prefs.edit().putString("crash", android.util.Log.getStackTraceString(e)).commit() } catch (_: Throwable) {}
+            android.os.Process.killProcess(android.os.Process.myPid())
+        }
+        if (lastCrash != null) {
+            prefs.edit().remove("crash").commit()
+            val tv = android.widget.TextView(this)
+            tv.text = "Aplikasi sebelumnya crash. Screenshot layar ini lalu kirim ke developer:\n\n" + lastCrash
+            tv.textSize = 11f
+            tv.setPadding(24, 64, 24, 24)
+            val sv = android.widget.ScrollView(this)
+            sv.addView(tv)
+            setContentView(sv)
+            return
+        }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         usb = getSystemService(USB_SERVICE) as UsbManager
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)
@@ -101,7 +117,7 @@ class MainActivity : Activity() {
     }
 
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); connect() }
-    override fun onDestroy() { live = false; unregisterReceiver(permReceiver); super.onDestroy() }
+    override fun onDestroy() { live = false; try { unregisterReceiver(permReceiver) } catch (e: Exception) {}; super.onDestroy() }
 
     private fun treeUri(): Uri? = prefs.getString("tree", null)?.let { Uri.parse(it) }
     private fun folderName(): String = treeUri()?.let { DocumentFile.fromTreeUri(this, it)?.name } ?: ""
@@ -128,6 +144,11 @@ class MainActivity : Activity() {
     private var vout: java.io.OutputStream? = null
 
     private fun connect() {
+        if (!::usb.isInitialized) return
+        try { connectInner() } catch (e: Exception) { log("connect gagal: $e") }
+    }
+
+    private fun connectInner() {
         val d = usb.deviceList.values.firstOrNull { it.vendorId == 0x04A9 }
         if (d == null) { log("Kamera Canon tidak terdeteksi di USB"); return }
         if (!usb.hasPermission(d)) {
