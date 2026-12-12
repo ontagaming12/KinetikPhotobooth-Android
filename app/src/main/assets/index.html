@@ -389,12 +389,22 @@ $('frame').onchange=async e=>{let m='';
 (async()=>{const sv=(await dbx('getAll'))||[];TPL=[...BI,...sv.filter(r=>r.id!=='dir'&&r.id!=='camdir')];renderT();
  const cd=sv.find(r=>r.id==='camdir');if(cd&&cd.h){camDir=cd.h;$('camname').textContent='Folder kamera: '+camDir.name}
  const d=sv.find(r=>r.id==='dir');if(d&&d.h){dir=d.h;$('dirname').textContent='Folder: '+dir.name+' (tersimpan, dipakai otomatis)';svst()}})();
-const dlA=(n,b)=>new Promise(ok=>{const r=new FileReader();r.onload=()=>{AndroidCam.save(n,r.result.split(',')[1]);ok()};r.readAsDataURL(b)});
+const dlA=(n,b)=>new Promise(ok=>{const r=new FileReader();r.onload=()=>{let v=false;try{v=AndroidCam.save(n,r.result.split(',')[1])}catch(e){}ok(v)};r.readAsDataURL(b)});
 function dl(b,n){if(window.AndroidCam){dlA(n,b);return}const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=n;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
 $('tpl').onclick=()=>{const l=L[$('layout').value],W=l.W||1200,c=document.createElement('canvas');c.width=W;c.height=1800;
  const x=c.getContext('2d');x.fillStyle='#d9d4c8';x.fillRect(0,0,W,1800);
  x.fillStyle='#00FF00';slotsOf(l).forEach(s=>x.fillRect(...s));
- c.toBlob(b=>{dl(b,'template-'+$('layout').value+'.png');if(window.AndroidCam)setTimeout(()=>{$('fmsg').textContent='Template tersimpan di '+(AndroidCam.folderName()||'Galeri (folder Pictures/Kinetik)')},700)})};
+ c.toBlob(async b=>{const nm='template-'+$('layout').value+'.png',lab=$('layout').selectedOptions[0].textContent.trim();
+  if(window.AndroidCam){const ok=await dlA(nm,b),fn=AndroidCam.folderName(),where=fn?('folder "'+fn+'"'):'Galeri, album Kinetik (Pictures/Kinetik)';
+   const t=ok?'✓ Template berhasil diunduh\n'+lab+'\nNama file: '+nm+'\nTersimpan di: '+where+'\n(Jika nama sudah ada, Android menambah (1) di belakangnya)':'✗ Gagal menyimpan template.\nCoba pilih folder simpan lagi, lalu ulangi.';
+   $('fmsg').textContent=t.replace(/\n/g,' · ');toast(t,ok)}
+  else{dl(b,nm);toast('✓ Template diunduh\n'+lab+'\n'+nm,true)}})};
+const tplHint=document.createElement('small');tplHint.style.cssText='display:block;color:var(--mt);margin-top:4px';$('tpl').after(tplHint);
+const upTH=()=>{tplHint.textContent='Yang akan diunduh: '+$('layout').selectedOptions[0].textContent.trim()+' → file template-'+$('layout').value+'.png'};
+$('layout').addEventListener('change',upTH);upTH();
+function toast(t,ok){let e=$('toastx');if(!e){e=document.createElement('div');e.id='toastx';
+  e.style.cssText='position:fixed;left:50%;bottom:28px;transform:translateX(-50%);max-width:92vw;padding:14px 20px;border-radius:16px;color:#fff;font-size:16px;line-height:1.45;text-align:center;white-space:pre-line;z-index:99999;box-shadow:0 8px 30px rgba(0,0,0,.45);pointer-events:none';document.body.append(e)}
+ e.style.background=ok===false?'rgba(170,30,50,.96)':'rgba(20,110,70,.96)';e.textContent=t;e.style.display='block';clearTimeout(e._t);e._t=setTimeout(()=>{e.style.display='none'},7000)}
 // foto asli kamera (digiCamControl: web server + folder sesi)
 $('pickcam').onclick=async()=>{
  if(!window.showDirectoryPicker)return msg('Pilih folder butuh Chrome atau Edge.');
@@ -535,13 +545,36 @@ $('stre').onclick=()=>stepRes&&stepRes('retry');$('snx').onclick=()=>stepRes&&st
 async function run(){
  if(busy)return;busy=true;$('start').hidden=true;
  const ts=await Promise.all(TPL.filter(r=>r.on).map(prep));if(!ts.length)ts.push(await prep(TPL[0]));
- let t=null;cur=null;
- if($('pickf').checked){t=ts.length>1?await pickFrame(ts):ts[0];if(!t){busy=false;$('start').hidden=false;return}}
- cur=t;const n=Math.min(12,t?need(t)+(+$('nextra').value||0):nShots());shots=[];vrecStart();
+ let t=null,n=0;cur=null;
+ for(;;){
+  t=null;
+  if($('pickf').checked){t=ts.length>1?await pickFrame(ts):ts[0];if(!t){busy=false;$('start').hidden=false;return}}
+  n=Math.min(12,t?need(t)+(+$('nextra').value||0):nShots());
+  const canChange=$('pickf').checked&&ts.length>1;
+  if(await readyBox(t,n,canChange))break;
+  if(!canChange){busy=false;$('start').hidden=false;return}
+ }
+ cur=t;shots=[];vrecStart();
  for(let i=0;i<n;i++){let g=await shootOne(i,n);
   if($('smode').value==='step'){for(;;){const v=await askStep(g,i,n);if(v==='retry')g=await shootOne(i,n);else break}}
   shots.push(g)}
  await vrecStop();adj=shots.map(()=>({z:1,x:0,y:0}));sel=shots.map((_,k)=>k);await showRev()}
+function readyBox(t,n,canChange){return new Promise(res=>{
+ const old=$('rdy');if(old)old.remove();
+ const e=document.createElement('div');e.id='rdy';
+ e.style.cssText='position:fixed;inset:0;z-index:99998;display:flex;align-items:center;justify-content:center;background:rgba(10,14,24,.88);padding:16px';
+ const nm=((t&&t.name)||'').replace(/[<>&"]/g,''),c=+$('cd').value||3;
+ e.innerHTML='<div style="background:#fff;color:#222;border-radius:26px;padding:30px 26px;width:min(92vw,520px);text-align:center;box-shadow:0 10px 40px rgba(0,0,0,.5)">'
+  +'<div style="font-size:clamp(28px,6vw,42px);font-weight:800;margin-bottom:10px">Siap difoto? 📸</div>'
+  +(nm?'<div style="font-size:clamp(16px,3.6vw,22px);font-weight:700;margin-bottom:6px">Frame: '+nm+'</div>':'')
+  +'<div style="font-size:clamp(15px,3.4vw,19px);color:#555;margin-bottom:6px">'+n+' foto · hitung mundur '+c+' detik tiap foto</div>'
+  +'<div style="font-size:clamp(14px,3.2vw,17px);color:#555;margin-bottom:22px">Atur posisi dan gayamu dulu. Foto baru dimulai setelah kamu menekan tombol di bawah.</div>'
+  +'<button id="rdyGo" style="font-size:clamp(22px,5vw,32px);font-weight:800;padding:.55em 1.6em;border-radius:999px;border:0;background:#22a06b;color:#fff;box-shadow:0 5px 0 #157a50">Siap, mulai!</button>'
+  +'<div style="margin-top:18px"><button id="rdyBack" style="font-size:clamp(15px,3.4vw,18px);padding:.6em 1.4em;border-radius:999px;border:2px solid #bbb;background:#fff;color:#444">'+(canChange?'Ganti frame':'Batal')+'</button></div></div>';
+ document.body.append(e);
+ const go=$('rdyGo');go.disabled=true;go.style.opacity='.45';setTimeout(()=>{go.disabled=false;go.style.opacity='1'},900);
+ const done=v=>{e.remove();res(v)};
+ go.onclick=()=>done(true);$('rdyBack').onclick=()=>done(false)})}
 async function showRev(){
  ov.textContent='';ov.className='t';ov.textContent='Menyiapkan pilihan...';
  const ts=await Promise.all(TPL.filter(r=>r.on).map(prep));if(!ts.length)ts.push(await prep(TPL[0]));
@@ -629,8 +662,13 @@ function confetti(){if(matchMedia('(prefers-reduced-motion:reduce)').matches)ret
  for(let i=0;i<36;i++){const e=document.createElement('i');e.className='cf';
   e.style.cssText=`left:${Math.random()*100}%;background:${cs[i%5]};width:${6+Math.random()*8}px;height:${10+Math.random()*10}px;animation-duration:${2.8+Math.random()*2.4}s;animation-delay:${Math.random()*.9}s`;
   R.append(e);setTimeout(()=>e.remove(),7000)}}
-function closeRes(){clearTimeout(resTimer);$('res').hidden=true;$('start').hidden=false;busy=false}
-$('start').onclick=run;$('rclose').onclick=closeRes;
+let startLock=0;
+function closeRes(){clearTimeout(resTimer);$('res').hidden=true;$('start').hidden=false;busy=false;startLock=Date.now()+1800;
+ shots=[];sel=[];adj=[];TU=[];cur=null;lastBlob=null;lastCanvas=null;
+ ['rev','stp','pf','ed','pv'].forEach(k=>{const e=$(k);if(e)e.hidden=true});
+ try{$('rimg').removeAttribute('src');$('res').querySelectorAll('.cf').forEach(e=>e.remove())}catch(e){}
+ buildWall()}
+$('start').onclick=()=>{if(Date.now()<startLock)return;run()};$('rclose').onclick=closeRes;
 $('rset').onclick=()=>{clearTimeout(resTimer);pvOpen(true)};
 $('rprint').onclick=()=>{clearTimeout(resTimer);doPrint();armRes()};
 $('go').onclick=async()=>{if(dir)await dirOk(true);
@@ -642,7 +680,7 @@ $('go').onclick=async()=>{if(dir)await dirOk(true);
  document.documentElement.requestFullscreen?.().catch(()=>{});await setLive()};
 $('back').onclick=()=>{$('booth').hidden=true;$('setup').hidden=false;document.fullscreenElement&&document.exitFullscreen()};
 document.addEventListener('keydown',e=>{if(e.code!=='Space'||$('booth').hidden)return;
- if(stepRes){e.preventDefault();stepRes('next')}else if(!busy){e.preventDefault();run()}});
+ if(stepRes){e.preventDefault();stepRes('next')}else if(!busy&&Date.now()>=startLock){e.preventDefault();run()}});
 startCam();
 $('camlog').onclick=()=>{$('camlogout').textContent=window.AndroidCam?AndroidCam.log():'Hanya ada di aplikasi Android'};
 $('camre').onclick=()=>{window.AndroidCam&&AndroidCam.reconnect()};
