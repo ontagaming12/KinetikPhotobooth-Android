@@ -118,7 +118,7 @@ background:radial-gradient(ellipse at 50% 0%,rgba(255,207,74,.24),transparent 55
 .cf{position:absolute;top:-4vh;border-radius:2px;opacity:0;pointer-events:none;z-index:0;animation:cf linear forwards}
 @keyframes cf{10%{opacity:1}100%{opacity:1;transform:translateY(112vh) rotate(720deg)}}
 @media(prefers-reduced-motion:reduce){#res *,#res::before{animation:none!important}}
-#st{color:var(--mt)}
+#st,#svs{color:var(--mt)}
 .flash #booth::after{content:"";position:absolute;inset:0;background:#fff}
 .tr{display:flex;justify-content:space-between;align-items:center;gap:8px}
 #rev{position:absolute;inset:0;background:rgba(10,14,24,.97);display:flex;flex-direction:column;gap:12px;padding:14px}
@@ -248,7 +248,7 @@ label:has(>#paper),label:has(>#ppaper),#rpaper{display:none!important}
 <div id="ov"></div>
 <button id="start">Sentuh untuk mulai</button>
 <div id="res" hidden><div class="wall" id="wl2"></div><div class="rh"><b>Fotomu sudah jadi!</b><small>Cetak sekarang, atau foto layar ini untuk dibagikan</small></div><img id="rimg" alt="Hasil foto">
-<div class="bt"><button id="rprint" class="big">Cetak</button><button id="rset">Atur cetak</button><button id="rclose">Selesai</button><span id="st"></span></div></div>
+<div class="bt"><button id="rprint" class="big">Cetak</button><button id="rset">Atur cetak</button><button id="rclose">Selesai</button><span id="st"></span><span id="svs"></span></div></div>
 <div id="pf" hidden><h2>Pilih frame favoritmu</h2><p class="sub">Ketuk salah satu frame · geser untuk melihat lainnya</p><div id="pfl"></div><button id="pfx">Kembali</button></div>
 <div id="stp" hidden><div id="stt"></div><img id="sti" alt=""><div class="bt"><button id="stre">Ulangi</button><button id="snx" class="big">Lanjut</button></div></div>
 <div id="ed" hidden><canvas id="edc"></canvas>
@@ -275,6 +275,7 @@ label:has(>#paper),label:has(>#ppaper),#rpaper{display:none!important}
 const $=id=>document.getElementById(id),sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const vid=$('vid'),ov=$('ov');
 let stream,dir,camDir,frameImg,frameHoles,busy=false,lastBlob,lastCanvas,resTimer;
+let sess=0,resUrl=null;class Abort extends Error{}
 // layout: slot [x,y,w,h] di satu halaman; dup = digandakan (strip 600px x2 di kertas 1200px)
 const L={
  strip:{n:3,dup:true,fy:1650,fs:52,slots:[[30,40,540,480],[30,570,540,480],[30,1100,540,480]]},
@@ -443,11 +444,15 @@ async function camCanvas(f){
  c.width=Math.round(bm.width*k);c.height=Math.round(bm.height*k);const x=c.getContext('2d');
  if($('mirror').checked){x.translate(c.width,0);x.scale(-1,1)}
  x.drawImage(bm,0,0,c.width,c.height);bm.close();c._orig=f;return c}
-async function camShoot(){
+let shotLock=Promise.resolve();
+function camShoot(){const p=shotLock.then(camShoot0);shotLock=p.then(()=>{},()=>{});return p}
+async function camShoot0(){
  if(window.AndroidCam&&$('usecam').checked)return await new Promise(res=>{
-  window.__shot=async ok=>{if(!ok)return res(null);
+  let fin=false,tm;const done=v=>{if(fin)return;fin=true;clearTimeout(tm);res(v)};
+  tm=setTimeout(()=>{window.__shot=null;done(null)},25000);
+  window.__shot=async ok=>{if(fin)return;if(!ok)return done(null);
    try{const r=await fetch('/cache/shot.jpg?'+Date.now(),{cache:'no-store'}),b=await r.blob();
-    res(await camCanvas(new File([b],'shot.jpg',{lastModified:Date.now()})))}catch{res(null)}};
+    done(await camCanvas(new File([b],'shot.jpg',{lastModified:Date.now()})))}catch{done(null)}};
   AndroidCam.shoot()});
  if(!$('usecam').checked||!camDir)return null;
  try{
@@ -500,20 +505,28 @@ function compose(shots,t){
  return c}
 const toBlob=(c,q=.95)=>new Promise(r=>c.toBlob(r,'image/jpeg',q));
 async function write(d,name,blob){const f=await d.getFileHandle(name,{create:true}),w=await f.createWritable();await w.write(blob);await w.close()}
-async function save(out,shots){
- if(window.AndroidCam){const ts=new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().replace(/[:.]/g,'-').slice(0,19),blob=await toBlob(out,.97);lastBlob=blob;
-  await dlA(`photobooth_${ts}.jpg`,blob);await dlA(`cetak/cetak_${ts}.jpg`,await toBlob(sheet(),.98));for(let i=0;i<shots.length;i++)await dlA(`raw/${ts}_${i+1}.jpg`,shots[i]._orig||await toBlob(shots[i]));
-  if(lastVid){const v=lastVid;lastVid=null;try{await saveVid(`sesi_${ts}.`+(v.mt.startsWith('video/mp4')?'mp4':'webm'),v)}catch{}}
-  $('st').textContent='Tersimpan di '+(AndroidCam.folderName()||'Galeri (Pictures/Kinetik)');return}
- const ts=new Date().toISOString().replace(/[:.]/g,'-').slice(0,19),blob=await toBlob(out,.97);lastBlob=blob;
+async function saveJob(j){
+ const blob=j.blob,shots=j.shots;
+ if(window.AndroidCam){const ts=new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().replace(/[:.]/g,'-').slice(0,19);let bad=0;
+  if(!await dlA(`photobooth_${ts}.jpg`,blob))bad++;
+  if(!await dlA(`cetak/cetak_${ts}.jpg`,await toBlob(j.sheet,.98)))bad++;
+  for(let i=0;i<shots.length;i++){if(!await dlA(`raw/${ts}_${i+1}.jpg`,shots[i]._orig||await toBlob(shots[i])))bad++;await sleep(30)}
+  if(j.vid){try{await saveVid(`sesi_${ts}.`+(j.vid.mt.startsWith('video/mp4')?'mp4':'webm'),j.vid)}catch{}}
+  return (bad?'Sebagian file gagal disimpan ('+bad+'). ':'')+'Tersimpan di '+(AndroidCam.folderName()||'Galeri (Pictures/Kinetik)')}
+ const ts=new Date().toISOString().replace(/[:.]/g,'-').slice(0,19);
  if(dir){try{
   if(!await dirOk(true))throw 0;
   await write(dir,`photobooth_${ts}.jpg`,blob);
   const rd=await dir.getDirectoryHandle('raw',{create:true});
   for(let i=0;i<shots.length;i++)await write(rd,`${ts}_${i+1}.jpg`,shots[i]._orig||await toBlob(shots[i]));
-  $('st').textContent='Tersimpan di folder '+dir.name;return}catch{}}
- dl(blob,`photobooth_${ts}.jpg`);$('st').textContent='Tersimpan di folder Downloads';
-}
+  return 'Tersimpan di folder '+dir.name}catch{}}
+ dl(blob,`photobooth_${ts}.jpg`);return 'Tersimpan di folder Downloads'}
+let saveChain=Promise.resolve(),svPend=0;
+function queueSave(j){svPend++;$('svs').textContent='Menyimpan di latar belakang...';
+ saveChain=saveChain.then(async()=>{let m='';
+  try{m=await saveJob(j)}catch(e){m='Gagal menyimpan: '+(e&&e.message||e)}
+  svPend--;$('svs').textContent=svPend?'Menyimpan ('+svPend+' antre)...':m;
+  if(!svPend&&/gagal/i.test(m))toast(m,false)})}
 function sheet(){
  const im=lastCanvas,W=im.width,a4=$('paper').value==='a4',PW=a4?2480:1200,PH=a4?3508:1800;
  if(!a4&&W===1200)return im;
@@ -529,9 +542,9 @@ function sheet(){
   [Y,Y+h].forEach(b=>{x.moveTo(L0-20,b);x.lineTo(L0-5,b);x.moveTo(R0+5,b);x.lineTo(R0+20,b)});x.stroke()}
  return c}
 async function doPrint(){
- if(window.AndroidCam&&$('lapip').value.trim()){const b=await toBlob(sheet(),.98),n=Math.max(1,Math.min(20,+$('sheets').value||1)),r=new FileReader();
-  r.onload=()=>{window.__lap=(ok,m)=>{let t=m;try{const j=JSON.parse(m);t=j.ok?'':(j.error||m)}catch(e){}$('st').textContent=ok?'Dikirim ke laptop, sedang dicetak':'Gagal kirim ke laptop: '+t};
-   $('st').textContent='Mengirim ke laptop...';let a=$('lapip').value.trim();if(!a.includes(':'))a+=':8765';
+ if(window.AndroidCam&&$('lapip').value.trim()){const sid=sess,b=await toBlob(sheet(),.98),n=Math.max(1,Math.min(20,+$('sheets').value||1)),r=new FileReader();
+  r.onload=()=>{window.__lap=(ok,m)=>{let t=m;try{const j=JSON.parse(m);t=j.ok?'':(j.error||m)}catch(e){}if(!ok)toast('Gagal kirim ke laptop: '+t,false);if(sid===sess)$('st').textContent=ok?'Dikirim ke laptop, sedang dicetak':'Gagal kirim ke laptop: '+t};
+   if(sid===sess)$('st').textContent='Mengirim ke laptop...';let a=$('lapip').value.trim();if(!a.includes(':'))a+=':8765';
    AndroidCam.lap(a,$('lappin').value.trim(),$('paper').value,n,r.result.split(',')[1])};r.readAsDataURL(b);return}
  if(window.AndroidCam&&$('ippip').value.trim()){const b=await toBlob(sheet(),.98),n=Math.max(1,Math.min(20,+$('sheets').value||1)),r=new FileReader();
   r.onload=()=>{window.__ipp=(ok,m)=>{$('st').textContent=ok?'Dikirim ke printer':'Gagal cetak: '+m};$('st').textContent='Mengirim ke printer...';AndroidCam.ipp($('ippip').value.trim(),$('paper').value,n,r.result.split(',')[1])};r.readAsDataURL(b);return}
@@ -553,12 +566,13 @@ $('tprint').onclick=async()=>{const n=nShots(),sh=[];
 // alur
 $('rfit').innerHTML=$('fit').innerHTML;$('rpaper').innerHTML=$('paper').innerHTML;$('rcopies').innerHTML=$('copies').innerHTML;
 const small=(c,w)=>{const k=document.createElement('canvas');k.width=w;k.height=Math.round(w*c.height/c.width);k.getContext('2d').drawImage(c,0,0,k.width,k.height);return k.toDataURL('image/jpeg',.75)};
-async function shootOne(i,n){
- ov.className='t';ov.textContent=`Foto ${i+1} dari ${n}`;await sleep(900);ov.className='';
- for(let c=+$('cd').value||3;c>0;c--){ov.textContent=c;await sleep(1000)}
- ov.textContent='';document.body.classList.add('flash');const fb=grab(),gp=camShoot();await sleep(150);document.body.classList.remove('flash');
+async function shootOne(i,n,id){
+ const ck=()=>{if(id!==sess)throw new Abort()};
+ ov.className='t';ov.textContent=`Foto ${i+1} dari ${n}`;await sleep(900);ck();ov.className='';
+ for(let c=+$('cd').value||3;c>0;c--){ov.textContent=c;await sleep(1000);ck()}
+ ov.textContent='';document.body.classList.add('flash');const fb=grab(),gp=camShoot();await sleep(150);document.body.classList.remove('flash');ck();
  if($('usecam').checked&&(camDir||window.AndroidCam)){ov.className='t';ov.textContent='Memproses foto...'}
- const g=(await gp)||fb;ov.className='';ov.textContent='';await sleep(500);return g}
+ const g=(await gp)||fb;ck();ov.className='';ov.textContent='';await sleep(500);ck();return g}
 let stepRes=null;
 const armRes=()=>{clearTimeout(resTimer);const t=+$('rtime').value||0;if(t>0)resTimer=setTimeout(closeRes,t*1000)};
 function svst(){if(window.AndroidCam){const n=AndroidCam.folderName();$('sv').textContent=n?'Simpan ke folder: '+n:'Simpan ke Galeri (Pictures/Kinetik)';return}$('sv').textContent=dir?'Simpan ke folder: '+dir.name:'Simpan ke Downloads (folder belum dipilih)'}
@@ -580,21 +594,27 @@ function askStep(g,i,n){return new Promise(res=>{
 $('stre').onclick=()=>stepRes&&stepRes('retry');$('snx').onclick=()=>stepRes&&stepRes('next');
 async function run(){
  if(busy)return;busy=true;$('start').hidden=true;
- const ts=(await Promise.all(TPL.filter(r=>r.on).map(r=>prep(r).catch(()=>null)))).filter(Boolean);if(!ts.length)ts.push(await prep(TPL[0]));
+ const id=++sess,ck=()=>{if(id!==sess)throw new Abort()};
+ try{
+ const ts=(await Promise.all(TPL.filter(r=>r.on).map(r=>prep(r).catch(()=>null)))).filter(Boolean);ck();if(!ts.length)ts.push(await prep(TPL[0]));ck();
  let t=null,n=0;cur=null;
  for(;;){
   t=null;
-  if($('pickf').checked){t=ts.length>1?await pickFrame(ts):ts[0];if(!t){busy=false;$('start').hidden=false;return}}
+  if($('pickf').checked){t=ts.length>1?await pickFrame(ts):ts[0];ck();if(!t){busy=false;$('start').hidden=false;return}}
   n=Math.min(12,t?need(t)+(+$('nextra').value||0):nShots());
-  const canChange=$('pickf').checked&&ts.length>1;
-  if(await readyBox(t,n,canChange))break;
+  const canChange=$('pickf').checked&&ts.length>1,okGo=await readyBox(t,n,canChange);ck();
+  if(okGo)break;
   if(!canChange){busy=false;$('start').hidden=false;return}
  }
  cur=t;shots=[];vrecStart();
- for(let i=0;i<n;i++){let g=await shootOne(i,n);
-  if($('smode').value==='step'){for(;;){const v=await askStep(g,i,n);if(v==='retry')g=await shootOne(i,n);else break}}
+ for(let i=0;i<n;i++){let g=await shootOne(i,n,id);
+  if($('smode').value==='step'){for(;;){const v=await askStep(g,i,n);ck();if(v==='retry')g=await shootOne(i,n,id);else break}}
   shots.push(g)}
- await vrecStop();adj=shots.map(()=>({z:1,x:0,y:0}));sel=shots.map((_,k)=>k);await showRev()}
+ await vrecStop();ck();adj=shots.map(()=>({z:1,x:0,y:0}));sel=shots.map((_,k)=>k);await showRev()
+ }catch(e){
+  if(e instanceof Abort)return;
+  console.error(e);
+  if(id===sess){resetSession();toast('Terjadi kesalahan: '+(e&&e.message||e)+'. Sesi diulang, silakan mulai lagi.',false)}}}
 function readyBox(t,n,canChange){return new Promise(res=>{
  const old=$('rdy');if(old)old.remove();
  const e=document.createElement('div');e.id='rdy';
@@ -612,9 +632,9 @@ function readyBox(t,n,canChange){return new Promise(res=>{
  const done=v=>{e.remove();res(v)};
  go.onclick=()=>done(true);$('rdyBack').onclick=()=>done(false)})}
 async function showRev(){
- ov.textContent='';ov.className='t';ov.textContent='Menyiapkan pilihan...';
+ const sid=sess;ov.textContent='';ov.className='t';ov.textContent='Menyiapkan pilihan...';
  const ts=(await Promise.all(TPL.filter(r=>r.on).map(r=>prep(r).catch(()=>null)))).filter(Boolean);if(!ts.length)ts.push(await prep(TPL[0]));
- TU=shots.map(c=>small(c,360));
+ if(sid!==sess)return;TU=shots.map(c=>small(c,360));
  $('tpls').innerHTML='';
  ts.forEach(t=>{const im=new Image();im.className='tp';im.alt=t.name;im.src=small(compose(shots,t),420);
   im.onclick=()=>{cur=t;mark();drawThumbs()};t.el=im;$('tpls').append(im)});
@@ -623,7 +643,9 @@ async function showRev(){
 const mark=()=>document.querySelectorAll('.tp').forEach(e=>e.classList.toggle('sel',e===cur.el));
 $('thumbs').onclick=async e=>{
  const d=e.target.dataset;
- if(d.i!==undefined){const i=+d.i;$('rev').hidden=true;adj[i]={z:1,x:0,y:0};shots[i]=await shootOne(i,shots.length);await showRev()}
+ if(d.i!==undefined){const i=+d.i,id=sess;$('rev').hidden=true;adj[i]={z:1,x:0,y:0};
+  try{shots[i]=await shootOne(i,shots.length,id);await showRev()}
+  catch(err){if(err instanceof Abort)return;console.error(err);ov.className='';ov.textContent='';await showRev()}}
  else if(d.e!==undefined){ei=+d.e;edSet();$('ed').hidden=false;edDraw()}
  else if(d.s!==undefined){const i=+d.s,q=sel.indexOf(i);if(q>=0){if(sel.length>1)sel.splice(q,1)}else sel.push(i);await showRev()}};
 function drawThumbs(){const nd=cur?need(cur):shots.length;
@@ -660,12 +682,25 @@ async function setLive(){const t=await prep(TPL.find(r=>r.on)||TPL[0]);
  const h=t.holes?t.holes[0]:slotsOf(L[t.layout])[0];liveA=h[2]/h[3];guide()}
 addEventListener('resize',guide);vid.addEventListener('loadedmetadata',guide);$('fit').addEventListener('change',guide);
 $('rall').onclick=()=>{$('rev').hidden=true;busy=false;run()};
+let rokBusy=false;
 $('rok').onclick=async()=>{
- $('paper').value=$('rpaper').value;$('copies').value=$('rcopies').value;$('rev').hidden=true;
- ov.className='t';ov.textContent='Memproses...';
- const out=compose(shots,cur);lastCanvas=out;await save(out,shots);ov.textContent='';
- $('rimg').src=URL.createObjectURL(lastBlob);$('res').hidden=false;confetti();
- if($('auto').checked)doPrint();armRes()};
+ if(rokBusy)return;rokBusy=true;const id=sess;
+ try{
+  $('paper').value=$('rpaper').value;$('copies').value=$('rcopies').value;$('rev').hidden=true;
+  ov.className='t';ov.textContent='Memproses...';
+  const out=compose(shots,cur);lastCanvas=out;
+  const blob=await toBlob(out,.97);if(id!==sess)return;lastBlob=blob;
+  const job={out,blob,shots:shots.slice(),sheet:sheet(),vid:lastVid};lastVid=null;
+  let msg='';
+  if(!window.AndroidCam){try{msg=await saveJob(job)}catch(e){msg='Gagal menyimpan: '+(e&&e.message||e)}if(id!==sess)return}
+  ov.className='';ov.textContent='';
+  if(resUrl)URL.revokeObjectURL(resUrl);resUrl=URL.createObjectURL(blob);
+  $('rimg').src=resUrl;$('st').textContent=msg;$('svs').textContent='';$('res').hidden=false;confetti();
+  if($('auto').checked)doPrint();armRes();
+  if(window.AndroidCam)queueSave(job);
+ }catch(e){console.error(e);
+  if(id===sess){ov.className='';ov.textContent='';$('rev').hidden=false;toast('Gagal memproses: '+(e&&e.message||e),false)}}
+ finally{rokBusy=false}};
 let wallBusy=0;
 function peopleFor(t){const n=need(t),sh=[],em=['😎','🥳','🤪','😍','🤩','😜','😆','🥰','🤗','😇'],bg=[['#ffd1e8','#c9b6ff'],['#ffe9a8','#ffb48a'],['#b8f0ff','#9fb4ff'],['#d4ffc9','#8be0d0'],['#ffc2d1','#ffd9a0']],L=(t.name||'').length;
  for(let i=0;i<n;i++){const c=document.createElement('canvas');c.width=640;c.height=480;const x=c.getContext('2d'),q=bg[(i+L)%5],g=x.createLinearGradient(0,0,640,480);
@@ -699,22 +734,29 @@ function confetti(){if(matchMedia('(prefers-reduced-motion:reduce)').matches)ret
   e.style.cssText=`left:${Math.random()*100}%;background:${cs[i%5]};width:${6+Math.random()*8}px;height:${10+Math.random()*10}px;animation-duration:${2.8+Math.random()*2.4}s;animation-delay:${Math.random()*.9}s`;
   R.append(e);setTimeout(()=>e.remove(),7000)}}
 let startLock=0;
-function closeRes(){clearTimeout(resTimer);$('res').hidden=true;$('start').hidden=false;busy=false;startLock=Date.now()+1800;
- shots=[];sel=[];adj=[];TU=[];cur=null;lastBlob=null;lastCanvas=null;
- ['rev','stp','pf','ed','pv'].forEach(k=>{const e=$(k);if(e)e.hidden=true});
- try{$('rimg').removeAttribute('src');$('res').querySelectorAll('.cf').forEach(e=>e.remove())}catch(e){}
+function resetSession(){
+ sess++;busy=false;clearTimeout(resTimer);stepRes=null;
+ document.body.classList.remove('flash');
+ const r=$('rdy');if(r)r.remove();
+ ov.className='';ov.textContent='';
+ ['res','rev','stp','pf','ed','pv'].forEach(k=>{const e=$(k);if(e)e.hidden=true});
+ if(vrec){vrec.run=false;try{vrec.rec.stop()}catch{}vrec=null}
+ lastVid=null;shots=[];sel=[];adj=[];TU=[];cur=null;
+ $('start').hidden=false}
+function closeRes(){resetSession();startLock=Date.now()+1800;lastBlob=null;lastCanvas=null;
+ try{$('rimg').removeAttribute('src');if(resUrl){URL.revokeObjectURL(resUrl);resUrl=null}$('res').querySelectorAll('.cf').forEach(e=>e.remove())}catch(e){}
  buildWall()}
 $('start').onclick=()=>{if(Date.now()<startLock)return;run()};$('rclose').onclick=closeRes;
 $('rset').onclick=()=>{clearTimeout(resTimer);pvOpen(true)};
 $('rprint').onclick=()=>{clearTimeout(resTimer);doPrint();armRes()};
-$('go').onclick=async()=>{if(dir)await dirOk(true);
+$('go').onclick=async()=>{resetSession();if(dir)await dirOk(true);
  if(camDir&&$('usecam').checked){try{await camDir.requestPermission({mode:'read'})}catch{}}
  if(!stream)return msg('Kamera belum aktif. Pilih kamera dulu.');
  vid.style.transform=$('mirror').checked?'scaleX(-1)':'';$('brand').innerHTML=$('title').value.replace(/</g,'&lt;')+'<small>Kinetik Photobooth</small>';
  $('booth').dataset.th=$('athm').value;buildAtt();
  $('setup').hidden=true;$('booth').hidden=false;svst();
  document.documentElement.requestFullscreen?.().catch(()=>{});await setLive()};
-$('back').onclick=()=>{$('booth').hidden=true;$('setup').hidden=false;document.fullscreenElement&&document.exitFullscreen()};
+$('back').onclick=()=>{resetSession();$('booth').hidden=true;$('setup').hidden=false;document.fullscreenElement&&document.exitFullscreen()};
 document.addEventListener('keydown',e=>{if(e.code!=='Space'||$('booth').hidden)return;
  if(stepRes){e.preventDefault();stepRes('next')}else if(!busy&&Date.now()>=startLock){e.preventDefault();run()}});
 startCam();
