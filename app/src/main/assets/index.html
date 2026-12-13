@@ -179,6 +179,7 @@ background:radial-gradient(ellipse at 50% 0%,rgba(255,207,74,.24),transparent 55
 @media print{body>*:not(#pw){display:none!important}#pw{display:block}#pw img{display:block}}
 #brand{position:absolute;top:4%;left:0;right:0;text-align:center;font-size:clamp(24px,5vw,56px);font-weight:800;letter-spacing:-1px;color:#fff;text-shadow:0 3px 24px rgba(0,0,0,.7);pointer-events:none}
 #brand small{display:block;font-size:.35em;font-weight:500;letter-spacing:.2em;color:var(--ac)}
+label:has(>#paper),label:has(>#ppaper),#rpaper{display:none!important}
 </style><style id="pgs"></style></head><body>
 <div id="setup"><div class="card">
 <div><h1>Kinetik Photobooth</h1><small style="color:var(--mt)">Pengaturan acara</small></div>
@@ -214,7 +215,7 @@ background:radial-gradient(ellipse at 50% 0%,rgba(255,207,74,.24),transparent 55
 </div></details>
 <details class="sec"><summary>3. Cetak</summary><div class="sb">
 <label class="chk"><input id="auto" type="checkbox"> Cetak otomatis setelah tamu menekan Cetak</label>
-<div class="row"><label>Kertas cetak<select id="paper"><option value="a4">A4 / HVS (ditata otomatis + garis potong)</option><option value="4r">4R / 4x6 inci (kertas foto)</option></select></label>
+<div class="row"><label>Kertas cetak<select id="paper"><option value="4r">4R / 4x6 inci (kertas foto)</option></select></label>
 <label>Salinan per cetak<select id="copies"><option value="1">1 hasil di tengah</option><option value="2">2 hasil berdampingan</option><option value="4">4 hasil berdampingan (khusus strip tunggal)</option></select></label></div>
 <label>Jumlah lembar yang dicetak<input id="sheets" type="number" min="1" max="20" value="1"></label>
 <div class="row"><label>Geser kiri-kanan (mm)<input id="ox" type="number" value="0" step="0.5"></label>
@@ -289,6 +290,7 @@ const msg=t=>$('msg').textContent=t||'';
 ['title','layout','cd','bg','fg','auto','mirror','paper','copies','ox','oy','twin','nshots','fit','sheets','pickf','nextra','smode','rtime','usecam','camurl','ippip','lapip','lappin','recvid','athm','uselv','lvtft'].forEach(id=>{const e=$(id),c=e.type==='checkbox';
  try{const v=localStorage.getItem('pb_'+id);if(v!==null){c?e.checked=v==='1':e.value=v}}catch{}
  e.addEventListener('change',()=>{try{localStorage.setItem('pb_'+id,c?(e.checked?1:0):e.value)}catch{}})});
+$('paper').value='4r';
 // kamera
 async function listCams(cur){
  const d=(await navigator.mediaDevices.enumerateDevices()).filter(x=>x.kind==='videoinput');
@@ -499,8 +501,8 @@ function compose(shots,t){
 const toBlob=(c,q=.95)=>new Promise(r=>c.toBlob(r,'image/jpeg',q));
 async function write(d,name,blob){const f=await d.getFileHandle(name,{create:true}),w=await f.createWritable();await w.write(blob);await w.close()}
 async function save(out,shots){
- if(window.AndroidCam){const ts=new Date().toISOString().replace(/[:.]/g,'-').slice(0,19),blob=await toBlob(out,.97);lastBlob=blob;
-  await dlA(`photobooth_${ts}.jpg`,blob);for(let i=0;i<shots.length;i++)await dlA(`raw/${ts}_${i+1}.jpg`,shots[i]._orig||await toBlob(shots[i]));
+ if(window.AndroidCam){const ts=new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().replace(/[:.]/g,'-').slice(0,19),blob=await toBlob(out,.97);lastBlob=blob;
+  await dlA(`photobooth_${ts}.jpg`,blob);await dlA(`cetak/cetak_${ts}.jpg`,await toBlob(sheet(),.98));for(let i=0;i<shots.length;i++)await dlA(`raw/${ts}_${i+1}.jpg`,shots[i]._orig||await toBlob(shots[i]));
   if(lastVid){const v=lastVid;lastVid=null;try{await saveVid(`sesi_${ts}.`+(v.mt.startsWith('video/mp4')?'mp4':'webm'),v)}catch{}}
   $('st').textContent='Tersimpan di '+(AndroidCam.folderName()||'Galeri (Pictures/Kinetik)');return}
  const ts=new Date().toISOString().replace(/[:.]/g,'-').slice(0,19),blob=await toBlob(out,.97);lastBlob=blob;
