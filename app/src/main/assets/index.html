@@ -730,7 +730,7 @@ async function startR50(){
  (async()=>{while(window.__r50on&&r50run===my){
   try{const r=await fetch('/cache/live.jpg?'+Date.now(),{cache:'no-store'});
    if(r.ok){const bm=await createImageBitmap(await r.blob());if(cv.width!==bm.width){cv.width=bm.width;cv.height=bm.height}cx.drawImage(bm,0,0);bm.close()}}catch{}
-  await new Promise(s=>setTimeout(s,60))}})();
+  await new Promise(s=>setTimeout(s,30))}})();
  try{await listCams()}catch{}}
 if(window.AndroidCam){
  $('usecam').checked=true;
@@ -769,13 +769,10 @@ function vrecStart(){
    rec=new MediaRecorder(cv.captureStream(30),{mimeType:mt,videoBitsPerSecond:6e6}),o={rec,mt,run:true,blob:null};
   rec.ondataavailable=e=>{if(e.data&&e.data.size)ch.push(e.data)};
   o.done=new Promise(ok=>{rec.onstop=()=>{o.run=false;o.blob=new Blob(ch,{type:mt.split(';')[0]});ok(o)}});
-  const draw=()=>{if(!o.run)return;
+  let last=0;const draw=(now=0)=>{if(!o.run)return;
+   if(now&&now-last<31){requestAnimationFrame(draw);return}last=now;
    cx.save();if($('mirror').checked){cx.translate(W,0);cx.scale(-1,1)}
    try{cx.drawImage(vid,0,0,W,H)}catch{}cx.restore();
-   const t=ov.textContent;
-   if(t){const big=/^\d+$/.test(t);cx.textAlign='center';cx.textBaseline='middle';cx.font=`800 ${Math.round(big?H*.5:H*.09)}px "Segoe UI",sans-serif`;
-    cx.lineWidth=H*.012;cx.strokeStyle='rgba(0,0,0,.55)';cx.fillStyle='#fff';cx.strokeText(t,W/2,H/2);cx.fillText(t,W/2,H/2)}
-   if(document.body.classList.contains('flash')){cx.fillStyle='rgba(255,255,255,.85)';cx.fillRect(0,0,W,H)}
    requestAnimationFrame(draw)};
   vrec=o;rec.start(1000);draw()}catch(e){vrec=null}}
 async function vrecStop(){
